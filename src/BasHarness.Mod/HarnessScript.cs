@@ -23,6 +23,10 @@ namespace BasHarness
                 Debug.Log("[BasHarness] inert: " + ScenarioEnv + " not set");
                 return;
             }
+            // A run must not stall when its window is not the focused one: on Windows the game runs beside whatever
+            // the user does, or on a desktop of its own. Whether the game's own player settings already say so was
+            // not read (they are inside data.unity3d).
+            Application.runInBackground = true;
             _runner = new HarnessRunner(scenario, Environment.GetEnvironmentVariable(OutputEnv));
             GameManager.local.StartCoroutine(_runner.Run());
         }

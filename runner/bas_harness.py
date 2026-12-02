@@ -12,6 +12,12 @@ Nothing of the player's setup is touched:
   window off the desktop.
 Scenarios given together run in order in the same prefix (e.g. set an option, restart, check it).
 Exit code 0 = all PASS, 1 = a FAIL, 2 = could not run.
+
+On Windows (windows_host.py, windows_logic.py) the same promises are kept by other means: the mirror is made of
+junctions and hard links (%LOCALAPPDATA%/bas-harness/game), the game gets a profile folder of the harness as its
+USERPROFILE (so its Documents folder, where it keeps saves and options, is the harness's), Unity's log goes to the
+run folder (-logFile), the game's window is created on a desktop of its own, and the game's Unity settings in the
+registry are put back after the run. A run that still changed one of the player's own files is a FAIL.
 """
 
 from __future__ import annotations
@@ -31,10 +37,15 @@ from typing import List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_logic as logic  # noqa: E402
 
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import windows_host as host  # noqa: E402
+    import windows_logic as win  # noqa: E402
+
 HARNESS_ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / ".local/share/Steam"
-DEFAULT_GAME = STEAM / "steamapps/common/Blade & Sorcery"
-DEFAULT_HOME = Path.home() / ".local/share/bas-harness"
+DEFAULT_GAME = host.default_game() if WINDOWS else STEAM / "steamapps/common/Blade & Sorcery"
+DEFAULT_HOME = host.default_home() if WINDOWS else Path.home() / ".local/share/bas-harness"
 DEFAULT_SLR = STEAM / "steamapps/common/SteamLinuxRuntime_4/_v2-entry-point"
 DEFAULT_PROTON = Path("/usr/share/steam/compatibilitytools.d/proton-cachyos-slr/proton")
 HARNESS_MOD_PROJECT = HARNESS_ROOT / "src/BasHarness.Mod/BasHarness.Mod.csproj"
@@ -47,6 +58,8 @@ def say(text: str) -> None:
 
 
 def processes() -> List[Tuple[int, str, str]]:
+    if WINDOWS:
+        return host.processes()
     result = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -61,6 +74,12 @@ def processes() -> List[Tuple[int, str, str]]:
 
 
 def preflight(args: argparse.Namespace) -> Optional[str]:
+    if WINDOWS:
+        procs = processes()
+        problem = win.preflight_problem(
+            sys.version_info[:2], win.game_pids(procs), logic.steam_running(procs), (Path(args.game) / logic.EXE).exists(),
+            win.same_drive(str(Path(args.home).absolute()), str(Path(args.game).absolute())))
+        return f"{problem}: {args.game}" if problem == "game not found" else problem
     procs = processes()
     running = logic.game_pids(procs)
     if running:
@@ -77,11 +96,12 @@ def preflight(args: argparse.Namespace) -> Optional[str]:
     return None
 
 
-def build_harness_mod() -> Optional[str]:
+def build_harness_mod(game: Path) -> Optional[str]:
+    """Built against the game the run uses (BasGameDir), so --game and a Windows install need no extra setting."""
     dotnet = shutil.which("dotnet") or str(Path.home() / ".dotnet/dotnet")
     say("building the harness mod")
-    done = subprocess.run([dotnet, "build", str(HARNESS_MOD_PROJECT), "-c", "Release", "-nologo", "-v", "q"],
-                          capture_output=True, text=True)
+    done = subprocess.run([dotnet, "build", str(HARNESS_MOD_PROJECT), "-c", "Release", "-nologo", "-v", "q",
+                           f"-p:BasGameDir={game}"], capture_output=True, text=True)
     if done.returncode != 0:
         return "harness mod build failed:\n" + done.stdout[-2000:] + done.stderr[-2000:]
     return None
@@ -90,15 +110,20 @@ def build_harness_mod() -> Optional[str]:
 def prepare_mirror(game: Path, mirror: Path) -> None:
     """Idempotent: links into the real install, copies of the executables, own Mods and Logs."""
     data, streaming = game / logic.DATA, game / logic.STREAMING
-    plan = logic.mirror_plan([p.name for p in game.iterdir()],
+    mirror.mkdir(parents=True, exist_ok=True)  # the plan's first entry is a file in the mirror's root
+    plan =logic.mirror_plan([p.name for p in game.iterdir()],
                              [p.name for p in data.iterdir()],
                              [p.name for p in streaming.iterdir()])
     for rel, action in sorted(plan.items()):
         source, target = game / rel, mirror / rel
         if action == "dir":
+            if WINDOWS and os.path.isjunction(target):
+                os.rmdir(target)  # never a real folder "through" a junction: that would be the player's own
             if target.is_symlink():
                 target.unlink()
             target.mkdir(parents=True, exist_ok=True)
+        elif action == "link" and WINDOWS:
+            host.link(source, target)
         elif action == "link":
             if target.is_symlink() and os.readlink(target) == str(source):
                 continue
@@ -116,6 +141,8 @@ def prepare_mirror(game: Path, mirror: Path) -> None:
 
 def install_mods(mirror: Path, mod_dirs: List[Path]) -> List[str]:
     mods = mirror / logic.STREAMING / "Mods"
+    if mirror.resolve() not in mods.resolve().parents:
+        raise RuntimeError(f"{mods} leads out of the mirror: nothing deleted, nothing installed")
     for child in mods.iterdir():
         shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
     installed = []
@@ -150,11 +177,33 @@ def kill_mirror_game(mirror: Path) -> None:
                 pass
 
 
-def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: Path, run_root: Path) -> str:
-    name = scenario.stem
-    run_dir = run_root / name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(scenario, run_dir / scenario.name)
+def read_log(log: Path) -> str:
+    try:
+        return log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def watch(proc, log: Path, timeout: float, started: float) -> bool:
+    """Waits until the game ends by itself. True = timed out. A game that reported its result but does not quit
+    is given 30 s."""
+    result_at: Optional[float] = None
+    while True:
+        text = read_log(log)
+        if result_at is None and "[BasHarness] RESULT" in text:
+            result_at = time.time()
+        if proc.poll() is not None:
+            return False
+        if result_at is not None and time.time() - result_at > 30:
+            return False  # reported; the game's own quit hangs -> end it
+        if time.time() - started > timeout:
+            return True
+        time.sleep(1)
+
+
+def play_linux(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror: Path, home: Path,
+               started: float) -> Tuple[bool, str]:
+    """The game through Proton in the harness's prefix. Returns (timed out, the run's Player.log)."""
     compat = home / "compatdata"
     compat.mkdir(parents=True, exist_ok=True)
     log = compat / PLAYER_LOG
@@ -162,40 +211,60 @@ def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: P
         log.unlink()
 
     env = logic.launch_env(dict(os.environ), str(STEAM), str(compat),
-                           logic.windows_path(str(run_dir / scenario.name)), logic.windows_path(str(run_dir)))
+                           logic.windows_path(str(scenario)), logic.windows_path(str(run_dir)))
     command = logic.launch_command(str(args.slr), str(args.proton), str(mirror / logic.EXE),
                                    logic.game_args(args.level, args.level_mode), args.size, args.headless)
     (run_dir / "launch.txt").write_text(" ".join(command) + "\n" + "\n".join(
         f"{k}={env[k]}" for k in sorted(env) if k.startswith(("STEAM_COMPAT", "Steam", "BAS_HARNESS"))) + "\n")
-    say(f"{name}: starting the game {'headless' if args.headless else 'in a window'} ({args.level})")
-    started = time.time()
     with open(run_dir / "proton.log", "wb") as out:
         proc = subprocess.Popen(command, env=env, cwd=str(mirror), stdout=out, stderr=subprocess.STDOUT,
                                 start_new_session=True)
-        timed_out = False
-        result_at: Optional[float] = None
-        while True:
-            text = log.read_text(errors="replace") if log.exists() else ""
-            if result_at is None and "[BasHarness] RESULT" in text:
-                result_at = time.time()
-            if proc.poll() is not None:
-                break
-            if result_at is not None and time.time() - result_at > 30:
-                break  # reported; the game's own quit hangs -> end it
-            if time.time() - started > args.timeout:
-                timed_out = True
-                break
-            time.sleep(1)
+        timed_out = watch(proc, log, args.timeout, started)
         kill_session(proc)
         kill_mirror_game(mirror)
 
-    text = log.read_text(errors="replace") if log.exists() else ""
+    text = read_log(log)
     (run_dir / "Player.log").write_text(text)
+    return timed_out, text
+
+
+def play_windows(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror: Path,
+                 home: Path) -> Tuple[bool, str, List[str]]:
+    """The game's own executable with the harness's profile folder. Returns (timed out, the run's Player.log,
+    the player's own files the run changed)."""
+    profile = home / "profile"
+    host.prepare_profile(profile)
+    log = run_dir / "Player.log"
+    env = win.launch_env(dict(os.environ), str(profile), str(scenario), str(run_dir))
+    command = win.launch_command(str(mirror / logic.EXE), logic.game_args(args.level, args.level_mode), str(log),
+                                 args.size)
+    (run_dir / "launch.txt").write_text(subprocess.list2cmdline(command) + "\n" + "\n".join(
+        f"{k}={env[k]}" for k in sorted(env) if k.upper().startswith(("USERPROFILE", "STEAM", "BAS_HARNESS"))) + "\n",
+        encoding="utf-8")
+    timed_out, changed = host.play(command, env, mirror, log, args.headless, args.timeout, watch)
+    return timed_out, read_log(log), changed
+
+
+def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: Path, run_root: Path) -> str:
+    name = scenario.stem
+    run_dir = run_root / name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(scenario, run_dir / scenario.name)
+    say(f"{name}: starting the game {'headless' if args.headless else 'in a window'} ({args.level})")
+    started = time.time()
+    changed: List[str] = []
+    if WINDOWS:
+        timed_out, text, changed = play_windows(args, run_dir / scenario.name, run_dir, mirror, home)
+    else:
+        timed_out, text = play_linux(args, run_dir / scenario.name, run_dir, mirror, home, started)
     make_films(run_dir)
     report = logic.parse_report(text)
     result, reasons = logic.verdict(report, timed_out)
+    if WINDOWS:
+        result, reasons = win.with_player_files(result, reasons, changed)
     seconds = time.time() - started
-    (run_dir / "summary.md").write_text(logic.summary_markdown(name, result, report, reasons, str(run_dir), seconds))
+    (run_dir / "summary.md").write_text(logic.summary_markdown(name, result, report, reasons, str(run_dir), seconds),
+                                        encoding="utf-8")
     for step in report.steps:
         say(f"  {'PASS' if step.ok else 'FAIL'} {step.text}" + (f" -- {step.detail}" if step.detail else ""))
     for reason in reasons:
@@ -207,7 +276,11 @@ def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: P
 def make_films(run_dir: Path) -> None:
     """Turns every film the scenario recorded (record-start ... record-stop) into MP4 and GIF (and WAV when it has
     sound); drops the raw pictures and samples."""
-    for sidecar in sorted(run_dir.glob("*.film.json")):
+    sidecars = sorted(run_dir.glob("*.film.json"))
+    if sidecars and shutil.which("ffmpeg") is None:
+        say(f"ffmpeg not found: {len(sidecars)} film(s) stay as raw pictures in {run_dir}")
+        return
+    for sidecar in sidecars:
         film = json.loads(sidecar.read_text())
         calls = logic.film_commands(film, str(run_dir))
         failed = next((c for c in calls if subprocess.run(c).returncode != 0), None)
@@ -235,7 +308,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--proton", type=Path, default=DEFAULT_PROTON)
     p.add_argument("--size", default="1280x720")
     p.add_argument("--window", dest="headless", action="store_false", help="visible window instead of headless")
-    p.add_argument("--fresh-prefix", action="store_true", help="delete the harness prefix first (new character)")
+    p.add_argument("--fresh-prefix", action="store_true",
+                   help="delete the harness prefix (on Windows: its profile folder) first (new character)")
     args = p.parse_args(argv)
     width, _, height = args.size.partition("x")
     args.size = (int(width), int(height))
@@ -243,6 +317,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
 
 
 def main(argv: List[str]) -> int:
+    if WINDOWS:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a step's text may not fit the console's code page
     args = parse_args(argv)
     problem = preflight(args)
     for mod in args.mod:
@@ -265,12 +341,13 @@ def main(argv: List[str]) -> int:
     os.write(fd, str(os.getpid()).encode())
     os.close(fd)
     try:
-        problem = build_harness_mod()
+        problem = build_harness_mod(Path(args.game).absolute())
         if problem:
             say(f"cannot run: {problem}")
             return 2
-        if args.fresh_prefix and (home / "compatdata").exists():
-            shutil.rmtree(home / "compatdata")
+        state = home / ("profile" if WINDOWS else "compatdata")
+        if args.fresh_prefix and state.exists():
+            shutil.rmtree(state)
         mirror = home / "game"
         prepare_mirror(args.game, mirror)
         installed = install_mods(mirror, [m.resolve() for m in args.mod])

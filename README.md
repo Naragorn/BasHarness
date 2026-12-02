@@ -5,7 +5,7 @@ scenario inside the game and reports PASS/FAIL — nobody in the headset, nothin
 the player's own install, mods, saves and options untouched. Used by DMCS and Heel of Achilles;
 any ThunderScript mod can use it.
 
-Linux + Proton (CachyOS). Modelled on the OBVR hand-script harness.
+Linux + Proton (CachyOS), and Windows (see [Windows](#windows); built, not run yet). Modelled on the OBVR hand-script harness.
 
 ## Run
 
@@ -43,6 +43,32 @@ The player's game must not be running.
 
 The harness mod (`src/BasHarness.Mod`) is inert unless the runner sets `BAS_HARNESS_SCENARIO`, and it is
 only ever installed into the mirror.
+
+## Windows
+
+```sh
+python runner/bas_harness.py --mod C:\path\to\ModFolder scenario.txt
+```
+
+The same runner, the same scenarios, the same results folder. Needs Windows 10 or 11, Python 3.12+, Steam running,
+the .NET SDK 8 on the PATH; the harness folder (`--home`, default `%LOCALAPPDATA%\bas-harness`) on the game's drive.
+`ffmpeg` on the PATH for films (without it a film stays as raw pictures and the run says so). `--slr`, `--proton`
+do nothing here. Built 2026-12-02 against game 1.4.0; **no scenario has run on Windows yet** (see the last table row).
+
+What Proton and gamescope do on Linux is done like this:
+
+| What | How | Evidence |
+|---|---|---|
+| Only the mods under test | the mirror is made of **junctions** (folders) and **hard links** (files); executables are copied; own `Mods` and `Logs` | Creating symbolic links needs a right a normal user does not have (`WinError 1314`, measured). A hard link keeps the old content when Steam replaces the game's file, so every run compares each one (`samefile`) and links again. `install_mods` refuses to touch a `Mods` folder that leads out of the mirror. Mirror built for real: 23 folders in the player's `Mods` before and after |
+| Player's saves/options untouched | the game runs with `USERPROFILE` = `<home>\profile` | `PlatformWindows.Init` (1.4.0) takes `Environment.GetFolderPath(MyDocuments)` + `My Games\BladeAndSorcery\Saves\Default`; Windows builds Documents from the process's `USERPROFILE` (registry `Personal` = `%USERPROFILE%\Documents`; measured with `SHGetFolderPath`, test `ProfileTests`). The profile needs `AppData\Local` to exist, or the LocalAppData lookup fails (0x80070003, measured) |
+| Player's `Player.log` untouched | `-logFile <run folder>\Player.log` | `LocalLow` does **not** follow `USERPROFILE` (measured), so Unity's default log would be the player's. The harness mod reads `Application.consoleLogPath`, which follows `-logFile` |
+| Player's window settings untouched | `HKCU\Software\Warpfrog\BladeAndSorcery` is read before the run and put back after it | Unity keeps the window's size and mode there; the run sets its own (`-screen-fullscreen 0 -screen-width -screen-height`). ThunderRoad itself uses no `PlayerPrefs` (1.4.0) |
+| Nothing on the desktop | the game is started on a **desktop of its own** (`CreateDesktop`, `STARTUPINFO.lpDesktop`); `--window` starts it on yours | Test `HiddenDesktopTests`: a window of such a process is on the harness desktop and not on the user's |
+| The game keeps running without focus | the harness mod sets `Application.runInBackground` when a scenario is given | Unity API; the game's own setting was not read |
+| A check after every run | the player's saves, options, screenshots and `Player*.log` are compared (size, time) before and after; a change makes the run a **FAIL** | `windows_logic.with_player_files` |
+| **Not verified yet** | whether Unity renders on a desktop that is not shown; whether Steam accepts the game from the mirror on Windows; whether `-logFile` leaves the player's `Player.log` alone; sound (it will play on the default device) | the first run answers these; if the hidden desktop does not render, `--window` is the way until it does |
+
+Tests: `python -m unittest discover -s runner` (the Windows host tests run on Windows only).
 
 ## Scenario language
 
