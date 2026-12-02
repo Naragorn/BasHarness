@@ -267,6 +267,12 @@ namespace BasHarness
                 }
                 yield return new WaitForSecondsRealtime(Poll);
             }
+            // The run's window size, if the runner gave one (WindowSize): what the game's own "sr" console command does.
+            if (WindowSize.NeedsChange(Environment.GetEnvironmentVariable(WindowSize.Env), Screen.width, Screen.height, out var width, out var height))
+            {
+                Screen.SetResolution(width, height, false);
+                Debug.Log("[BasHarness] window " + width + "x" + height);
+            }
             // Let the level's own start-up (spawners, menus) settle.
             yield return new WaitForSecondsRealtime(2f);
             outcome.Detail = "player in level '" + (Level.current?.data?.id ?? "?") + "'";

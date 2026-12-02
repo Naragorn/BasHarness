@@ -5,7 +5,7 @@ scenario inside the game and reports PASS/FAIL — nobody in the headset, nothin
 the player's own install, mods, saves and options untouched. Used by DMCS and Heel of Achilles;
 any ThunderScript mod can use it.
 
-Linux + Proton (CachyOS), and Windows (see [Windows](#windows); built, not run yet). Modelled on the OBVR hand-script harness.
+Linux + Proton (CachyOS), and Windows (see [Windows](#windows)). Modelled on the OBVR hand-script harness.
 
 ## Run
 
@@ -53,7 +53,7 @@ python runner/bas_harness.py --mod C:\path\to\ModFolder scenario.txt
 The same runner, the same scenarios, the same results folder. Needs Windows 10 or 11, Python 3.12+, Steam running,
 the .NET SDK 8 on the PATH; the harness folder (`--home`, default `%LOCALAPPDATA%\bas-harness`) on the game's drive.
 `ffmpeg` on the PATH for films (without it a film stays as raw pictures and the run says so). `--slr`, `--proton`
-do nothing here. Built 2026-12-02 against game 1.4.0; **no scenario has run on Windows yet** (see the last table row).
+do nothing here. Built and first run 2026-12-02 against game 1.4.0: DMCS `step1-a-menu` PASS, 46 steps, 15 s (see the last table rows).
 
 What Proton and gamescope do on Linux is done like this:
 
@@ -66,7 +66,10 @@ What Proton and gamescope do on Linux is done like this:
 | Nothing on the desktop | the game is started on a **desktop of its own** (`CreateDesktop`, `STARTUPINFO.lpDesktop`); `--window` starts it on yours | Test `HiddenDesktopTests`: a window of such a process is on the harness desktop and not on the user's |
 | The game keeps running without focus | the harness mod sets `Application.runInBackground` when a scenario is given | Unity API; the game's own setting was not read |
 | A check after every run | the player's saves, options, screenshots and `Player*.log` are compared (size, time) before and after; a change makes the run a **FAIL** | `windows_logic.with_player_files` |
-| **Not verified yet** | whether Unity renders on a desktop that is not shown; whether Steam accepts the game from the mirror on Windows; whether `-logFile` leaves the player's `Player.log` alone; sound (it will play on the default device) | the first run answers these; if the hidden desktop does not render, `--window` is the way until it does |
+| The game's texts in English | the profile's `Options.opt` is written with `"language": "English"` before every start (a seed with `"version": 10` in a new profile) | A new `Options` takes `Application.systemLanguage`; the first run failed at `display=Enabled` with "is 'Aktiviert'". A file with another version is thrown away (`Options.LoadCoroutine`); a failed run then names the language it ran in |
+| The window's size (`--size`) | the harness mod sets it in `wait-level` from `BAS_HARNESS_SIZE` | Nothing given at startup lasts: `GameManager.SetResolution` sets the catalog's 1920x1080 after the command line was processed (so no `-screen-width`, no `-concommand "sr ..."`), and the quality preset overwrites the options' own size. Measured: screenshot 1920x1080 in runs 2 and 3, 1280x720 in run 4. A scenario without `wait-level` keeps 1920x1080 |
+| **Measured in the first runs** | Unity renders on the desktop that is not shown (screenshot of the Arena); Steam accepts the game from the mirror; the player's `Player.log` and `Options.opt` have the same MD5 before and after four runs; the registry values are as before | DMCS `artifacts/harness/20261202-173950` |
+| **Not verified yet** | films (`ffmpeg` is not installed on this machine), sound (it plays on the default device), a run while SteamVR or another game runs, scenarios with NPCs and fights | |
 
 Tests: `python -m unittest discover -s runner` (the Windows host tests run on Windows only).
 

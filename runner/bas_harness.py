@@ -229,20 +229,19 @@ def play_linux(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror: 
 
 
 def play_windows(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror: Path,
-                 home: Path) -> Tuple[bool, str, List[str]]:
+                 home: Path) -> Tuple[bool, str, List[str], Optional[str]]:
     """The game's own executable with the harness's profile folder. Returns (timed out, the run's Player.log,
-    the player's own files the run changed)."""
+    the player's own files the run changed, the language the game ran in)."""
     profile = home / "profile"
     host.prepare_profile(profile)
     log = run_dir / "Player.log"
-    env = win.launch_env(dict(os.environ), str(profile), str(scenario), str(run_dir))
-    command = win.launch_command(str(mirror / logic.EXE), logic.game_args(args.level, args.level_mode), str(log),
-                                 args.size)
+    env = win.launch_env(dict(os.environ), str(profile), str(scenario), str(run_dir), args.size)
+    command = win.launch_command(str(mirror / logic.EXE), logic.game_args(args.level, args.level_mode), str(log))
     (run_dir / "launch.txt").write_text(subprocess.list2cmdline(command) + "\n" + "\n".join(
         f"{k}={env[k]}" for k in sorted(env) if k.upper().startswith(("USERPROFILE", "STEAM", "BAS_HARNESS"))) + "\n",
         encoding="utf-8")
     timed_out, changed = host.play(command, env, mirror, log, args.headless, args.timeout, watch)
-    return timed_out, read_log(log), changed
+    return timed_out, read_log(log), changed, host.profile_language(profile)
 
 
 def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: Path, run_root: Path) -> str:
@@ -253,15 +252,16 @@ def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: P
     say(f"{name}: starting the game {'headless' if args.headless else 'in a window'} ({args.level})")
     started = time.time()
     changed: List[str] = []
+    language: Optional[str] = None
     if WINDOWS:
-        timed_out, text, changed = play_windows(args, run_dir / scenario.name, run_dir, mirror, home)
+        timed_out, text, changed, language = play_windows(args, run_dir / scenario.name, run_dir, mirror, home)
     else:
         timed_out, text = play_linux(args, run_dir / scenario.name, run_dir, mirror, home, started)
     make_films(run_dir)
     report = logic.parse_report(text)
     result, reasons = logic.verdict(report, timed_out)
     if WINDOWS:
-        result, reasons = win.with_player_files(result, reasons, changed)
+        result, reasons = win.with_language(*win.with_player_files(result, reasons, changed), language)
     seconds = time.time() - started
     (run_dir / "summary.md").write_text(logic.summary_markdown(name, result, report, reasons, str(run_dir), seconds),
                                         encoding="utf-8")

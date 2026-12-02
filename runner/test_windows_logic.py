@@ -29,23 +29,24 @@ VDF = '''"libraryfolders"
 
 
 class LaunchTests(unittest.TestCase):
-    def test_the_game_starts_from_its_own_exe_with_its_log_in_the_run_folder_and_a_window_of_the_asked_size(self):
-        cmd = win.launch_command("C:\\h\\game\\BladeAndSorcery.exe", ["-level", "Arena"], "C:\\run\\Player.log", (1280, 720))
-        self.assertEqual(cmd, ["C:\\h\\game\\BladeAndSorcery.exe", "-level", "Arena", "-logFile", "C:\\run\\Player.log",
-                               "-screen-fullscreen", "0", "-screen-width", "1280", "-screen-height", "720"])
+    def test_the_game_starts_from_its_own_exe_with_its_log_in_the_run_folder(self):
+        cmd = win.launch_command("C:\\h\\game\\BladeAndSorcery.exe", ["-level", "Arena"], "C:\\run\\Player.log")
+        self.assertEqual(cmd, ["C:\\h\\game\\BladeAndSorcery.exe", "-level", "Arena", "-logFile", "C:\\run\\Player.log"])
 
     def test_env_moves_the_documents_folder_and_passes_the_scenario(self):
-        env = win.launch_env({"PATH": "C:\\bin", "USERPROFILE": "C:\\Users\\p"}, "C:\\h\\profile", "C:\\run\\s.txt", "C:\\run")
+        env = win.launch_env({"PATH": "C:\\bin", "USERPROFILE": "C:\\Users\\p"}, "C:\\h\\profile", "C:\\run\\s.txt", "C:\\run", (1280, 720))
         self.assertEqual(env["USERPROFILE"], "C:\\h\\profile")
         self.assertEqual(env["SteamAppId"], logic.APP_ID)
         self.assertEqual(env["SteamGameId"], logic.APP_ID)
         self.assertEqual(env["BAS_HARNESS_SCENARIO"], "C:\\run\\s.txt")
         self.assertEqual(env["BAS_HARNESS_OUTPUT"], "C:\\run")
         self.assertEqual(env["PATH"], "C:\\bin")
+        # The window's size goes to the harness mod: nothing given to the game at startup lasts (see launch_env).
+        self.assertEqual(env["BAS_HARNESS_SIZE"], "1280x720")
 
     def test_env_does_not_change_the_callers_dict(self):
         base = {"USERPROFILE": "C:\\Users\\p"}
-        win.launch_env(base, "C:\\h\\profile", "s", "o")
+        win.launch_env(base, "C:\\h\\profile", "s", "o", (1, 1))
         self.assertEqual(base, {"USERPROFILE": "C:\\Users\\p"})
 
     def test_env_block_is_sorted_without_case_and_double_terminated(self):
@@ -156,6 +157,42 @@ class PlayerFilesTests(unittest.TestCase):
     def test_untouched_player_files_keep_the_verdict(self):
         self.assertEqual(win.with_player_files("PASS", [], []), ("PASS", []))
         self.assertEqual(win.with_player_files("FAIL", ["x"], []), ("FAIL", ["x"]))
+
+
+class LanguageTests(unittest.TestCase):
+    # First Windows run (2026-12-02): option-exists ... display=Enabled failed with "is 'Aktiviert'". A new Options
+    # object takes Application.systemLanguage (Options.cs, ThunderRoad 1.4.0), German on this machine; the scenarios
+    # are written against the English texts.
+    SEED = {"version": win.OPTIONS_VERSION, "language": "English"}
+
+    def test_a_new_profile_gets_an_options_file_the_game_accepts_in_english(self):
+        self.assertEqual(json.loads(win.options_in_english(None)), self.SEED)
+
+    def test_an_existing_options_file_keeps_everything_but_the_language(self):
+        text = json.dumps({"version": 10, "language": "German", "masterVolume": 0.5, "modOptions": [{"modName": "DMCS"}]})
+        changed = json.loads(win.options_in_english(text))
+        self.assertEqual(changed, {"version": 10, "language": "English", "masterVolume": 0.5, "modOptions": [{"modName": "DMCS"}]})
+
+    def test_a_broken_options_file_is_replaced_by_the_seed(self):
+        self.assertEqual(json.loads(win.options_in_english("{ not json")), self.SEED)
+        self.assertEqual(json.loads(win.options_in_english("[1, 2]")), self.SEED)
+
+    def test_language_of(self):
+        self.assertEqual(win.language_of('{"language": "German"}'), "German")
+        self.assertIsNone(win.language_of(None))
+        self.assertIsNone(win.language_of("{ not json"))
+        self.assertIsNone(win.language_of("{}"))
+
+    def test_a_failed_run_in_another_language_says_so(self):
+        result, reasons = win.with_language("FAIL", ["step 6 failed"], "German")
+        self.assertEqual(result, "FAIL")
+        self.assertEqual(len(reasons), 2)
+        self.assertIn("German", reasons[1])
+
+    def test_english_or_a_passed_run_adds_nothing(self):
+        self.assertEqual(win.with_language("FAIL", ["x"], "English"), ("FAIL", ["x"]))
+        self.assertEqual(win.with_language("PASS", [], "German"), ("PASS", []))
+        self.assertEqual(win.with_language("FAIL", ["x"], None), ("FAIL", ["x", win.with_language("FAIL", [], None)[1][0]]))
 
 
 class PreflightTests(unittest.TestCase):

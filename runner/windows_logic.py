@@ -24,16 +24,24 @@ DESKTOP = "bas-harness"
 # Images that run from the mirror: the game and Unity's crash handler, which the game starts beside itself.
 MIRROR_IMAGES = ("bladeandsorcery", "unitycrashhandler64")
 GAME_IMAGE = "bladeandsorcery"
+# The game's options inside the profile, and the version its loader accepts (Options.LoadCoroutine, 1.4.0).
+OPTIONS_FILE = "Documents/My Games/BladeAndSorcery/Saves/Default/Options.opt"
+OPTIONS_VERSION = 10
+LANGUAGE = "English"
 
 
-def launch_command(exe: str, args: Sequence[str], log_file: str, size: Tuple[int, int]) -> List[str]:
-    """The game's own executable. -logFile keeps the player's Player.log theirs; the window is never fullscreen."""
-    width, height = size
-    return ([exe] + list(args) + ["-logFile", log_file, "-screen-fullscreen", "0",
-                                  "-screen-width", str(width), "-screen-height", str(height)])
+def launch_command(exe: str, args: Sequence[str], log_file: str) -> List[str]:
+    """The game's own executable. -logFile keeps the player's Player.log theirs. The window's size is not given
+    here: the game sets its own at startup and overrides Unity's -screen-width (see launch_env)."""
+    return [exe] + list(args) + ["-logFile", log_file]
 
 
-def launch_env(base: Dict[str, str], profile_dir: str, scenario: str, output: str) -> Dict[str, str]:
+def launch_env(base: Dict[str, str], profile_dir: str, scenario: str, output: str,
+               size: Tuple[int, int]) -> Dict[str, str]:
+    """BAS_HARNESS_SIZE: the harness mod sets the window's size once the level is up. Nothing given at startup
+    lasts: the game sets its catalog's 1920x1080 after it processed the command line (GameManager.SetResolution;
+    so no -screen-width and no -concommand "sr ..."), and it overwrites the options' own size with its quality
+    preset's (Options.ApplyGraphicsDeviceSettings; measured, second and third Windows run 2026-12-02)."""
     env = dict(base)
     env.update({
         "USERPROFILE": profile_dir,
@@ -41,6 +49,7 @@ def launch_env(base: Dict[str, str], profile_dir: str, scenario: str, output: st
         "SteamGameId": logic.APP_ID,
         "BAS_HARNESS_SCENARIO": scenario,
         "BAS_HARNESS_OUTPUT": output,
+        "BAS_HARNESS_SIZE": f"{int(size[0])}x{int(size[1])}",
     })
     return env
 
@@ -120,6 +129,38 @@ def with_player_files(result: str, reasons: Sequence[str], changed: Sequence[str
     if not changed:
         return result, list(reasons)
     return "FAIL", list(reasons) + [f"the run changed the player's own file: {name}" for name in changed]
+
+
+def options_in_english(text: Optional[str]) -> str:
+    """The profile's Options.opt for the next start: what is there with the language set to English, or a seed.
+    A new Options object takes the system's language (Options.language = Application.systemLanguage), and the
+    scenarios are written against the English texts. The game reads fields that are missing as their defaults and
+    throws a file with another version away (Options.LoadCoroutine, ThunderRoad 1.4.0)."""
+    try:
+        options = json.loads(text) if text else None
+    except ValueError:
+        options = None
+    if not isinstance(options, dict):
+        options = {"version": OPTIONS_VERSION}
+    options["language"] = LANGUAGE
+    return json.dumps(options, indent=2)
+
+
+def language_of(text: Optional[str]) -> Optional[str]:
+    try:
+        options = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return options.get("language") if isinstance(options, dict) else None
+
+
+def with_language(result: str, reasons: Sequence[str], language: Optional[str]) -> Tuple[str, List[str]]:
+    """A failed run names the language the game ran in when it was not English: texts will not have matched."""
+    if result != "FAIL" or language == LANGUAGE:
+        return result, list(reasons)
+    return result, list(reasons) + [
+        f"the game ran in {language or 'an unknown language'}, not {LANGUAGE}: it did not take the harness's "
+        f"Options.opt (written with version {OPTIONS_VERSION}; has the game's options version changed?)"]
 
 
 def preflight_problem(python: Tuple[int, int], game_pids: Sequence[int], steam: bool, exe_exists: bool,

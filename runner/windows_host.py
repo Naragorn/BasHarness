@@ -154,8 +154,23 @@ def default_home() -> Path:
 
 
 def prepare_profile(profile: Path) -> None:
+    """The folders Windows looks up, and the game's options in English (win.options_in_english)."""
     for name in win.PROFILE_DIRS:
         (profile / name).mkdir(parents=True, exist_ok=True)
+    options = profile / win.OPTIONS_FILE
+    options.parent.mkdir(parents=True, exist_ok=True)
+    options.write_text(win.options_in_english(read_text(options)), encoding="utf-8")
+
+
+def read_text(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+
+
+def profile_language(profile: Path) -> Optional[str]:
+    return win.language_of(read_text(profile / win.OPTIONS_FILE))
 
 
 def remove_link(target: Path) -> None:
