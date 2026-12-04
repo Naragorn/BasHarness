@@ -51,6 +51,7 @@ DEFAULT_PROTON = Path("/usr/share/steam/compatibilitytools.d/proton-cachyos-slr/
 HARNESS_MOD_PROJECT = HARNESS_ROOT / "src/BasHarness.Mod/BasHarness.Mod.csproj"
 HARNESS_MOD_OUT = HARNESS_ROOT / "src/BasHarness.Mod/bin/Release/net472"
 PLAYER_LOG = "pfx/drive_c/users/steamuser/AppData/LocalLow/Warpfrog/BladeAndSorcery/Player.log"
+PREFIX_OPTIONS = "pfx/drive_c/users/steamuser/Documents/My Games/BladeAndSorcery/Saves/Default/Options.opt"
 
 
 def say(text: str) -> None:
@@ -206,6 +207,8 @@ def play_linux(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror: 
     """The game through Proton in the harness's prefix. Returns (timed out, the run's Player.log)."""
     compat = home / "compatdata"
     compat.mkdir(parents=True, exist_ok=True)
+    if logic.fresh_options_for(args.fresh_prefix, scenario.read_text(encoding="utf-8-sig")):
+        reset_mod_options(compat / PREFIX_OPTIONS)
     log = compat / PLAYER_LOG
     if log.exists():
         log.unlink()
@@ -233,6 +236,8 @@ def play_windows(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror
     """The game's own executable with the harness's profile folder. Returns (timed out, the run's Player.log,
     the player's own files the run changed, the language the game ran in)."""
     profile = home / "profile"
+    if logic.fresh_options_for(args.fresh_prefix, scenario.read_text(encoding="utf-8-sig")):
+        reset_mod_options(profile / win.OPTIONS_FILE)
     host.prepare_profile(profile)
     log = run_dir / "Player.log"
     env = win.launch_env(dict(os.environ), str(profile), str(scenario), str(run_dir), args.size)
@@ -242,6 +247,18 @@ def play_windows(args: argparse.Namespace, scenario: Path, run_dir: Path, mirror
         encoding="utf-8")
     timed_out, changed = host.play(command, env, mirror, log, args.headless, args.timeout, watch)
     return timed_out, read_log(log), changed, host.profile_language(profile)
+
+
+def reset_mod_options(options: Path) -> None:
+    """--fresh-prefix: every scenario starts from the mods' default options, not the last scenario's set-option
+    (the profile itself is wiped only once per invocation)."""
+    try:
+        text = options.read_text(encoding="utf-8-sig")
+    except OSError:
+        return
+    reset = logic.without_mod_options(text)
+    if reset is not None:
+        options.write_text(reset, encoding="utf-8")
 
 
 def run_scenario(args: argparse.Namespace, scenario: Path, mirror: Path, home: Path, run_root: Path) -> str:
@@ -309,7 +326,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument("--size", default="1280x720")
     p.add_argument("--window", dest="headless", action="store_false", help="visible window instead of headless")
     p.add_argument("--fresh-prefix", action="store_true",
-                   help="delete the harness prefix (on Windows: its profile folder) first (new character)")
+                   help="delete the harness prefix (on Windows: its profile folder) first (new character), and start every "
+                        "scenario from the mods' default options")
     args = p.parse_args(argv)
     width, _, height = args.size.partition("x")
     args.size = (int(width), int(height))

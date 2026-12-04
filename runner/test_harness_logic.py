@@ -1,5 +1,6 @@
 """Unit tests for the runner's pure logic: python3 -m unittest discover -s runner"""
 
+import json
 import unittest
 
 import harness_logic as logic
@@ -264,3 +265,36 @@ class FilmCommandsTests(unittest.TestCase):
     def test_an_empty_film_makes_nothing(self):
         self.assertEqual(logic.film_commands(dict(self.FILM, frames=0), "/d"), [])
         self.assertEqual(logic.film_commands(dict(self.FILM, views=[]), "/d"), [])
+
+
+class FreshOptionsTests(unittest.TestCase):
+    # Windows 2026-12-04: --fresh-prefix wiped the profile once per invocation, so one scenario's set-option carried
+    # into the next (Throat Balls 9-physics set "Sounds" false; 3-combo, 1-throat and 2-groin then ran without sound).
+
+    def test_the_mod_options_are_dropped_and_the_rest_kept(self):
+        text = json.dumps({"version": 10, "language": "English", "modOptions": [{"modName": "DMCS"}]})
+        self.assertEqual(json.loads(logic.without_mod_options(text)), {"version": 10, "language": "English"})
+
+    def test_a_file_without_mod_options_stays_as_it_is(self):
+        text = json.dumps({"version": 10, "language": "English"})
+        self.assertEqual(json.loads(logic.without_mod_options(text)), {"version": 10, "language": "English"})
+
+    def test_no_file_or_a_broken_one_gives_none(self):
+        self.assertIsNone(logic.without_mod_options(None))
+        self.assertIsNone(logic.without_mod_options("{ not json"))
+        self.assertIsNone(logic.without_mod_options("[1, 2]"))
+
+    def test_a_scenario_that_checks_the_last_one_keeps_the_options(self):
+        self.assertTrue(logic.keeps_options("wait-level\n# harness: keep-options\nexpect-option DMCS \"X\" 1\n"))
+        self.assertTrue(logic.keeps_options("  #harness:keep-options  \n"))
+
+    def test_any_other_scenario_starts_from_the_defaults(self):
+        self.assertFalse(logic.keeps_options("wait-level\nset-option DMCS \"X\" 1\n"))
+        self.assertFalse(logic.keeps_options("# keep-options would be nice\n"))
+        self.assertFalse(logic.keeps_options(""))
+
+    def test_options_are_reset_only_with_fresh_prefix_and_without_the_marker(self):
+        self.assertTrue(logic.fresh_options_for(True, "wait-level\n"))
+        self.assertFalse(logic.fresh_options_for(True, "# harness: keep-options\n"))
+        self.assertFalse(logic.fresh_options_for(False, "wait-level\n"))
+        self.assertFalse(logic.fresh_options_for(False, "# harness: keep-options\n"))

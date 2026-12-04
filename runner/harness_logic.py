@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -258,3 +259,31 @@ def film_commands(film: Dict, folder: str, ffmpeg: str = "ffmpeg") -> List[List[
     if int(film["frames"]) / fps <= SLOW_GIF_MAX_SECONDS:
         calls.append([ffmpeg, "-y", "-loglevel", "error", "-i", p(f"{name}-slow.mp4"), "-vf", GIF_FILTER, p(f"{name}-slow.gif")])
     return calls
+
+
+def without_mod_options(text: Optional[str]) -> Optional[str]:
+    """The game's Options.opt with the saved mod options taken out, so the next scenario starts from the mods'
+    defaults (--fresh-prefix; Windows 2026-12-04: one scenario's set-option carried into the next). None when there is
+    no file or it is no JSON object: then there is nothing to reset."""
+    try:
+        options = json.loads(text) if text else None
+    except ValueError:
+        return None
+    if not isinstance(options, dict):
+        return None
+    options.pop("modOptions", None)
+    return json.dumps(options, indent=2)
+
+
+_KEEP_OPTIONS = re.compile(r"^\s*#\s*harness:\s*keep-options\s*$", re.MULTILINE)
+
+
+def keeps_options(scenario_text: str) -> bool:
+    """A scenario that checks what the one before it saved (a persistence pair) says "# harness: keep-options";
+    --fresh-prefix then leaves the saved mod options for it."""
+    return bool(_KEEP_OPTIONS.search(scenario_text or ""))
+
+
+def fresh_options_for(fresh_prefix: bool, scenario_text: str) -> bool:
+    """Whether the saved mod options are taken out before this scenario starts."""
+    return fresh_prefix and not keeps_options(scenario_text)

@@ -48,4 +48,35 @@ public class LogCursorTests
 
         Assert.True(cursor.ContainsSinceMark("abc", "a"));
     }
+
+    /// <summary>
+    /// The harness's own step lines quote the text a step looks for, so a second check of the same text after one mark
+    /// found the first check's line (Throat Balls 8-down-far, Windows 2026-12-04: "expect-no-log POSE JUMP" failed on
+    /// "STEP 33/40 PASS line 47: expect-no-log POSE JUMP").
+    /// </summary>
+    [Fact]
+    public void TheHarnessOwnStepLines_AreNoMatch()
+    {
+        const string log = "[BasHarness] STEP 33/40 PASS line 47: expect-no-log POSE JUMP\n";
+        Assert.False(new LogCursor().ContainsSinceMark(log, "POSE JUMP"));
+    }
+
+    [Fact]
+    public void AModLineAfterAStepLine_StillMatches()
+    {
+        const string log = "[BasHarness] STEP 3/9 PASS line 4: expect-log POSE JUMP\n[ThroatBalls] POSE JUMP | x\n";
+        Assert.True(new LogCursor().ContainsSinceMark(log, "POSE JUMP"));
+    }
+
+    [Fact]
+    public void TextOnTheLastLineWithoutNewline_Matches()
+    {
+        Assert.True(new LogCursor().ContainsSinceMark("[BasHarness] STEP 1/2 PASS line 1: mark\n[Mod] done", "done"));
+    }
+
+    [Fact]
+    public void LookingForTheHarnessOwnLines_StillFindsThem()
+    {
+        Assert.True(new LogCursor().ContainsSinceMark("[BasHarness] window 1280x720\n", "[BasHarness] window"));
+    }
 }

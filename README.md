@@ -21,6 +21,12 @@ python3 runner/bas_harness.py --mod /path/to/ModFolder [--mod ...] scenario.txt 
   marks the options dirty (`Options.isDirty = true`), and when the game quits the player menu's
   `UIPlayerMenu.ManagedOnDisable` saves dirty options. So a scenario must not assume defaults unless it
   sets them itself (or it is the first one after `--fresh-prefix`). Found by the Heel of Achilles scenarios.
+  **With `--fresh-prefix` every scenario starts from the mods' default options** (since 2026-12-04: the saved
+  `modOptions` are taken out of `Options.opt` before each start; before that one scenario's `set-option` carried into
+  the next, e.g. Throat Balls ran three scenarios without sound). A scenario that checks what the one before it saved
+  (a persistence pair) says `# harness: keep-options` and keeps them.
+- A log check (`expect-log`, `expect-no-log`, `await-log`) never matches the harness's own `[BasHarness] STEP` lines,
+  which quote the searched text (since 2026-12-04).
 - Results: `artifacts/harness/<time>/<scenario>/` — `summary.md`, the run's `Player.log`,
   screenshots, `launch.txt`, `proton.log`. Exit code 0 = all PASS, 1 = FAIL, 2 = could not run.
 - `--window` shows the game in a normal window (debugging), `--fresh-prefix` starts with a new
