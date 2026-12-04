@@ -14,7 +14,7 @@ public class CombatStepParserTests
             "run 1",
             "expect-player-speed 2.5",
             "expect-player-speed 0 0.5",
-            "hit-npc RightHand velocity=6 damage=1 push=0 type=Pierce by=thrown item=DaggerCommon swing=0",
+            "hit-npc RightHand velocity=6 damage=1 push=0 type=Pierce by=thrown item=DaggerCommon swing=0 penetration=Skewer",
             "expect-npc staggered true within=1.5",
             "expect-npc stagger Full",
             "stop-run",

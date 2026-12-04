@@ -842,6 +842,13 @@ namespace BasHarness
                 outcome.Fail("'" + typeText + "' is not a DamageType (" + string.Join(", ", Enum.GetNames(typeof(DamageType))) + ")");
                 yield break;
             }
+            // penetration: how far the blade went in (DamageStruct.Penetration); the game gives a biting slash one too.
+            var penetration = DamageStruct.Penetration.None;
+            if (step.Named.TryGetValue("penetration", out var penText) && !Enum.TryParse(penText, true, out penetration))
+            {
+                outcome.Fail("'" + penText + "' is not a DamageStruct.Penetration (" + string.Join(", ", Enum.GetNames(typeof(DamageStruct.Penetration))) + ")");
+                yield break;
+            }
             var by = step.Named.TryGetValue("by", out var byText) ? byText.ToLowerInvariant() : "hand";
 
             // What deals the hit: the hand itself, or a spawned item held in it / last held by it.
@@ -907,6 +914,7 @@ namespace BasHarness
                 damager = damager,
                 hitRagdollPart = part,
                 pushLevel = push,
+                penetration = penetration,
             })
             {
                 sourceColliderGroup = sourceGroup,

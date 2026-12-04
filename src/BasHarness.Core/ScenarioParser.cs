@@ -178,7 +178,7 @@ namespace BasHarness.Core
                 Validate = (a, n) => a[1] == "true" || a[1] == "false" ? null : "'" + a[1] + "' is not one of true, false",
             },
             ["expect-player-speed"] = new Spec(1, 2, false) { Validate = (a, n) => SpeedRange(a) },
-            ["hit-npc"] = new Spec(1, 1, false, "velocity", "damage", "push", "type", "by", "item", "dead", "swing", "section", "at")
+            ["hit-npc"] = new Spec(1, 1, false, "velocity", "damage", "push", "type", "by", "item", "dead", "swing", "section", "at", "penetration")
             {
                 Validate = (a, n) => NumberKey(n, "velocity") ?? NumberKey(n, "damage") ?? NumberKey(n, "swing") ?? WholeKey(n, "push") ?? OneOf(n, "by", HitBy.Names)
                     ?? OneOf(n, "dead", new[] { "true", "false" }) ?? OneOf(n, "section", PartSections) ?? VectorKey(n, "at"),
